@@ -129,6 +129,64 @@ for i, key in enumerate(move_keys):
                   'pp': d.get('pp',0), 'effect': d.get('effect',''), 'chance': d.get('chance',0)})
 print('moves built', len(moves), moves[0], moves[-1])
 
+# ---------- egg moves, evolutions, evolution moves ----------
+def parse_blocks(text, suffix):
+    blocks={}; cur=None
+    for line in text.splitlines():
+        m=re.match(r'^(\w+'+suffix+r'):', line)
+        if m:
+            cur=m.group(1); blocks[cur]=[]; continue
+        if cur is not None:
+            if line and not line[0].isspace() and not line.startswith(';'):
+                cur=None; continue
+            blocks[cur].append(line)
+    return blocks
+
+egg_ptr_labels = re.findall(r'^\s*dw\s+(\w+EggMoves)', read(EN/'data/pokemon/egg_move_pointers.asm'), re.M)
+egg_blocks = parse_blocks(read(EN/'data/pokemon/egg_moves.asm'), 'EggMoves')
+def parse_egg_moves(label):
+    out=[]
+    for l in egg_blocks.get(label, []):
+        b=l.split(';',1)[0].strip()
+        if b.startswith('db '):
+            val=b[3:].strip()
+            if val=='-1': break
+            if val: out.append(val)
+    return out
+print('egg pointers', len(egg_ptr_labels))
+
+ptr_labels = re.findall(r'^\s*dw\s+(\w+EvosAttacks)', read(EN/'data/pokemon/evos_attacks_pointers.asm'), re.M)
+print('learnset pointers early', len(ptr_labels))
+# evolution edges from evos_attacks.asm
+evo_blocks = parse_blocks(read(EN/'data/pokemon/evos_attacks.asm'), 'EvosAttacks')
+species_set=set(species_keys)
+pre_map={k:[] for k in species_keys}
+for i, key in enumerate(species_keys):
+    lab=ptr_labels[i] if i < len(ptr_labels) else ''
+    for l in evo_blocks.get(lab, []):
+        b=l.split(';',1)[0].strip()
+        if not b.startswith('db '): continue
+        body=b[3:].strip()
+        if body=='0': break
+        if body.startswith('EVOLVE_'):
+            toks=[x.strip() for x in body.split(',')]
+            tgt=toks[-1]
+            if tgt in species_set and key not in pre_map[tgt]:
+                pre_map[tgt].append(key)
+print('evolution edges', sum(len(v) for v in pre_map.values()))
+
+# evolution moves (first 253 entries correspond to species order)
+evo_moves=[]
+in_em=False
+for line in read(EN/'data/pokemon/evolution_moves.asm').splitlines():
+    if line.strip().startswith('EvolutionMoves:'): in_em=True; continue
+    if in_em:
+        m=re.match(r'\s*db\s+(\w+)', line)
+        if m:
+            evo_moves.append(m.group(1))
+            if len(evo_moves)>=len(species_keys): break
+print('evolution moves parsed', len(evo_moves), evo_moves[:5])
+
 # ---------- species + base stats + learnsets ----------
 species_names_en, species_names_zh = parse_name_db(EN/'data/pokemon/names.asm', ZH/'data/pokemon/names.asm')
 base_includes = re.findall(r'INCLUDE\s+"data/pokemon/base_stats/([^"]+)\.asm"', read(EN/'data/pokemon/base_stats.asm'))
@@ -192,6 +250,8 @@ for i, key in enumerate(species_keys):
     bd = parse_base_file(EN/'data/pokemon/base_stats'/f'{stem}.asm') if stem else {}
     learn = parse_learnset(ptr_labels[i]) if i < len(ptr_labels) else []
     zh = species_names_zh[i] if i < len(species_names_zh) else ''
+    egg = parse_egg_moves(egg_ptr_labels[i]) if i < len(egg_ptr_labels) else []
+    evom = evo_moves[i] if i < len(evo_moves) else 'NO_MOVE'
     species.append({
         'id': i+1, 'key': key,
         'name_en': species_names_en[i] if i<len(species_names_en) else key,
@@ -199,7 +259,9 @@ for i, key in enumerate(species_keys):
         'types': bd.get('types',[]), 'types_zh': [type_zh.get(t,t) for t in bd.get('types',[])],
         'stats': bd.get('stats',[0]*6), 'catchRate': bd.get('catchRate',0), 'baseExp': bd.get('baseExp',0),
         'genderRatio': bd.get('genderRatio','GENDER_UNKNOWN'), 'growthRate': bd.get('growthRate','GROWTH_MEDIUM_FAST'),
-        'tmhm': bd.get('tmhm',[]), 'learnset': learn
+        'tmhm': bd.get('tmhm',[]), 'learnset': learn,
+        'eggMoves': egg, 'evolvesFrom': pre_map.get(key, []),
+        'evolutionMove': (evom if evom and evom != 'NO_MOVE' else None)
     })
 print('species built', len(species), species[0]['name_zh'], species[0]['stats'], len(species[0]['learnset']), species[3])
 

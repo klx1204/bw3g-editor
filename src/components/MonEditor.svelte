@@ -7,6 +7,7 @@
 	} from '../lib/pokemon';
 	import { speciesList, speciesName, speciesLabel, movesList, moveName, itemsList, itemName, itemById, moveById } from '../lib/data';
 	import { defaultSpeciesNameField, encodeNameField, MON_NAME_LENGTH, NAME_LENGTH, type Lang } from '../lib/codec';
+	import { getMoveLegality, getLegalMoveOptions, moveLegalityWarnings, type MoveSource, type MoveCategory } from '../lib/moves';
 	import Picker from './Picker.svelte';
 	import type { PickerOption } from '../lib/ui-types';
 
@@ -21,8 +22,20 @@
 	let hpDvValue = $derived(hpDv(mon));
 
 	const speciesOptions: PickerOption[] = speciesList.map((s) => ({ id: s.id, label: `${s.name_zh} / ${s.name_en}`, sub: `#${s.id}`, group: `${s.types_zh.join('/')} ${s.types.join('/')}` }));
-	const moveOptions: PickerOption[] = [{ id: 0, label: t('（无）', '(None)') }, ...movesList.map((m) => ({ id: m.id, label: `${m.name_zh} / ${m.name_en}`, sub: `#${m.id} · ${m.type_zh}/${m.type} · ${m.category}`, group: m.type }))];
 	const itemOptions: PickerOption[] = [{ id: 0, label: t('（无）', '(None)') }, ...itemsList.filter((i) => i.id <= 256 && i.name_en !== '?????').map((i) => ({ id: i.id, label: `${i.name_zh} / ${i.name_en}`, sub: `#${i.id} · ${i.pocket}`, group: i.pocket }))];
+	// Only moves reachable by this Pokémon's evolution family are offered; each option
+	// carries its category and Lv / TM-HM / tutor number in the sub-line.
+	let moveOptions = $derived<PickerOption[]>(getLegalMoveOptions(mon, gameLang, lang));
+	let moveInfos = $derived(mon.moves.map((id) => getMoveLegality(mon, id, gameLang, lang)));
+	let legalMoveCount = $derived(Math.max(0, moveOptions.length - 1));
+	let moveWarnings = $derived(moveLegalityWarnings(mon, gameLang, lang));
+	function sourceClass(cat: MoveCategory): string {
+		return cat === 'level' || cat === 'preevo-level' ? 'cat-level' : cat === 'evolution' ? 'cat-evo' : cat === 'tm' ? 'cat-tm' : cat === 'hm' ? 'cat-hm' : cat === 'tutor' ? 'cat-tutor' : 'cat-egg';
+	}
+	function sourceText(src: MoveSource): string {
+		if (src.requirementMet) return src.label;
+		return t(`${src.label}（需 Lv.${src.level}）`, `${src.label} (requires Lv.${src.level})`);
+	}
 
 	function changeSpecies(id: number) {
 		editor.mutate(() => {
@@ -154,16 +167,37 @@
 	{/if}
 
 	<section class="subcard">
-		<h4>{t('招式与 PP', 'Moves & PP')}</h4>
+		<h4>{t('招式与 PP', 'Moves & PP')} {#if moveWarnings.length}<span class="badge error">{t(`招式提示 ${moveWarnings.length} 条`, `${moveWarnings.length} move warning(s)`)}</span>{/if}</h4>
+		{#if moveWarnings.length}
+			<ul class="move-warnings">{#each moveWarnings as w}<li>{w}</li>{/each}</ul>
+		{/if}
+		<p class="hint">{t(`仅列出该宝可梦进化家族的合法招式来源（升级招式、进化招式、TM、HM、教学招式、蛋招式）；当前可选 ${legalMoveCount} 个。未达到等级的升级招式会标记“需 Lv.X”。`, `Only moves reachable by this Pokémon's evolution family are offered (level-up, evolution, TM, HM, tutor, egg); ${legalMoveCount} selectable. Level-up moves above the current level are flagged with the required Lv.`)}</p>
 		<div class="moves-grid">
 			{#each [0, 1, 2, 3] as i}
 				{@const rem = ppRemaining(mon, i)}
 				{@const max = ppMax(mon, i)}
-				<div class="move-row">
-					<div class="move-pick"><Picker options={moveOptions} value={mon.moves[i]} title={t(`招式 ${i + 1}`, `Move ${i + 1}`)} onselect={(id) => onMoveChange(i, id)} /></div>
-					<label class="pp-field"><span>PP</span><input type="number" min="0" max={Math.max(0, max)} value={rem} onchange={(e) => setPp(i, +(e.currentTarget as HTMLInputElement).value, (mon.pp[i] >> 6) & 3)} /></label>
-					<label class="pp-field"><span>PP Up</span><input type="number" min="0" max="3" value={(mon.pp[i] >> 6) & 3} onchange={(e) => setPp(i, rem, +(e.currentTarget as HTMLInputElement).value)} /></label>
-					<span class="muted pp-max">/ {max}</span>
+				{@const info = moveInfos[i]}
+				<div class="move-slot">
+					<div class="move-row">
+						<div class="move-pick"><Picker options={moveOptions} value={mon.moves[i]} title={t(`招式 ${i + 1}`, `Move ${i + 1}`)} onselect={(id) => onMoveChange(i, id)} /></div>
+						<label class="pp-field"><span>PP</span><input type="number" min="0" max={Math.max(0, max)} value={rem} onchange={(e) => setPp(i, +(e.currentTarget as HTMLInputElement).value, (mon.pp[i] >> 6) & 3)} /></label>
+						<label class="pp-field"><span>PP Up</span><input type="number" min="0" max="3" value={(mon.pp[i] >> 6) & 3} onchange={(e) => setPp(i, rem, +(e.currentTarget as HTMLInputElement).value)} /></label>
+						<span class="muted pp-max">/ {max}</span>
+					</div>
+					{#if info && info.moveId}
+						<div class="move-meta">
+							{#if !info.familyLegal}
+								<span class="badge error">{t(`不合法：${info.reason}`, `Illegal: ${info.reason}`)}</span>
+							{:else}
+								{#each info.sources as src, si (si)}
+									<span class="badge move-source {sourceClass(src.category)} {src.requirementMet ? '' : 'unmet'}" title={src.label}>{sourceText(src)}</span>
+								{/each}
+								{#if !info.legal}
+									<span class="badge error">{t(`未满足：${info.reason}`, `Not met: ${info.reason}`)}</span>
+								{/if}
+							{/if}
+						</div>
+					{/if}
 				</div>
 			{/each}
 		</div>

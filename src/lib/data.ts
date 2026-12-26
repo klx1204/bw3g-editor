@@ -10,6 +10,7 @@ export type SpeciesData = {
 	types: string[]; types_zh: string[]; stats: number[]; catchRate: number; baseExp: number;
 	genderRatio: string; growthRate: string; tmhm: string[];
 	learnset: Array<{ level: number; move: string }>;
+	eggMoves: string[]; evolvesFrom: string[]; evolutionMove: string | null;
 };
 export type MoveData = {
 	id: number; key: string; name_en: string; name_zh: string; type: string; type_zh: string;
@@ -35,6 +36,7 @@ export const itemsById = new Map(itemsList.map((i) => [i.id, i]));
 export const eventFlagIndex = new Map(eventFlags.map((f, i) => [f.key, i]));
 export const engineFlagIndex = new Map(engineFlags.map((f, i) => [f.key, i]));
 export const tmhmMoveKeys = tmhmData.moves;
+export const tmhmIndexByKey = new Map(tmhmMoveKeys.map((k, i) => [k, i]));
 export const tmhmNames = tmhmData.names;
 
 export function speciesName(id: number, lang: Lang): string {

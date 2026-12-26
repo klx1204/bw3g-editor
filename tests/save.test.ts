@@ -134,7 +134,7 @@ test('Chinese and English name codecs', () => {
 });
 
 
-test('English name fields and English save roundtrip', () => {
+test('English name fields and English save roundtrip', { skip: !HAS_SAVE }, () => {
 	const raw = new Uint8Array(fs.readFileSync(SAVE_PATH));
 	const c = inspectSave(raw, 'orig.srm');
 	const s = readSaveState(c, 'zh');

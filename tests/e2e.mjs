@@ -59,6 +59,40 @@ for (const c of cases) {
     ok('Gen2 Stat Exp physical preset', (await seSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '0,65535,0,65535,0');
     await page.getByRole('button', { name: /特殊 \+ 速度/ }).click(); await page.waitForTimeout(120);
     ok('Gen2 Stat Exp special preset', (await seSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '0,0,0,65535,65535');
+    // Move legality: family-only picker, category + Lv/TM/tutor/egg labels, warnings
+    await page.locator('.move-pick .picker-btn').first().click(); await page.waitForTimeout(180);
+    let modal = page.locator('.modal');
+    const moveOpts = await modal.locator('.picker-option').allInnerTexts();
+    ok('move picker labels level-up Lv, TM, tutor and egg sources',
+      moveOpts.some((t) => t.includes('升级招式 Lv.7 · 需 Lv.7')) &&
+      moveOpts.some((t) => t.includes('TM35')) &&
+      moveOpts.some((t) => t.includes('教学招式 MT05')) &&
+      moveOpts.some((t) => t.includes('蛋招式（暖暖猪）')),
+      `options=${moveOpts.length}`);
+    ok('move picker excludes moves outside the evolution family', !moveOpts.some((t) => t.includes('SURF') || t.includes('VINE_WHIP')));
+    await modal.locator('input[type=search]').fill('EMBER'); await page.waitForTimeout(120);
+    await modal.locator('.picker-option').first().click(); await page.waitForTimeout(150);
+    ok('unmet level-up move shows warning', (await page.locator('.move-warnings').innerText()).includes('Lv.7') && (await page.locator('.move-warnings .badge, .move-meta .unmet').count()) >= 1);
+    const lv = page.locator('.form-grid.two .field.split input').nth(0);
+    await lv.fill('7'); await lv.dispatchEvent('change'); await page.waitForTimeout(180);
+    ok('level-up move becomes legal at required level', (await page.locator('.move-warnings').count()) === 0 && (await page.locator('.move-source.unmet').count()) === 0);
+    await lv.fill('5'); await lv.dispatchEvent('change'); await page.waitForTimeout(150);
+    // Change species to Snivy: old moves become illegal and are flagged, not silently accepted
+    await page.locator('.form-grid.two .picker-btn').first().click(); await page.waitForTimeout(150);
+    await page.locator('.modal input[type=search]').fill('SNIVY'); await page.waitForTimeout(120);
+    await page.locator('.modal .picker-option').first().click(); await page.waitForTimeout(180);
+    ok('changing species flags old moves as illegal', (await page.locator('.move-warnings').innerText()).includes('不合法'));
+    await page.locator('.move-pick .picker-btn').first().click(); await page.waitForTimeout(150);
+    const snivyOpts = await page.locator('.modal .picker-option').allInnerTexts();
+    ok('picker keeps current illegal moves visible for replacement', snivyOpts.some((t) => t.includes('火花 / EMBER') && t.includes('不合法')) && !snivyOpts.some((t) => t.includes('藤鞭 / VINE_WHIP') && t.includes('不合法')));
+    await page.locator('.modal .modal-head button').click(); await page.waitForTimeout(100);
+    // Restore Tepig and clear the second move so later checks start clean
+    await page.locator('.form-grid.two .picker-btn').first().click(); await page.waitForTimeout(150);
+    await page.locator('.modal input[type=search]').fill('TEPIG'); await page.waitForTimeout(120);
+    await page.locator('.modal .picker-option').first().click(); await page.waitForTimeout(180);
+    await page.locator('.move-pick .picker-btn').nth(0).click(); await page.waitForTimeout(150);
+    await page.locator('.modal .picker-option').first().click(); await page.waitForTimeout(180);
+    ok('restored Tepig has no move warnings', (await page.locator('.move-warnings').count()) === 0);
     // Trainer money
     await tabs.nth(1).click(); await page.waitForTimeout(160);
     const money = page.locator('label.field').filter({ hasText: '零花钱' }).locator('input');
@@ -84,6 +118,14 @@ for (const c of cases) {
     // Language toggle
     await page.getByRole('button', { name: 'EN', exact: true }).click(); await page.waitForTimeout(150);
     ok('UI language toggle works', (await page.locator('.mon-head, .main-content').first().innerText()).length > 0);
+  }
+  if (c.name === 'phone-portrait' || c.name === 'phone-landscape') {
+    await tabs.nth(2).click(); await page.waitForTimeout(150);
+    await page.locator('.move-pick .picker-btn').first().click(); await page.waitForTimeout(180);
+    const box = await page.locator('.modal').boundingBox();
+    const view = page.viewportSize();
+    ok(`${c.name}: move picker modal fits viewport`, !!box && box.x >= -1 && box.y >= -1 && box.x + box.width <= view.width + 1 && box.y + box.height <= view.height + 1, JSON.stringify({ box, view }));
+    await page.locator('.modal .modal-head button').click(); await page.waitForTimeout(100);
   }
   await ctx.close();
 }
