@@ -1,0 +1,10 @@
+{
+  "zh_pattern": "88cc88cc88d8505050508ab088cc88d850505050",
+  "en_pattern": "b2ada8b5b8b2a4b1b5a8ada4b2a4b1afa4b1a8ae",
+  "hashes": {
+    "a0d156281150a92d950862fad7dc9cbcaa0084e2d28404f3a2980dd50a9a7c07": {
+      "lang": "zh",
+      "label": "BW3G 中文 8px 版 (v1.0.0)"
+    }
+  }
+}

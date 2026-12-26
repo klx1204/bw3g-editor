@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+# Never commit ROMs, saves or emulator state
+*.gbc
+*.gb
+*.sav
+*.srm
+*.state
+*.sym
+*.o
