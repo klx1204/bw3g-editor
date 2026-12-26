@@ -188,8 +188,27 @@ export function recalcStats(m: Mon): void {
 	m.spDef = calc(bSdf, m.dvSpc, m.statExp[4], false);
 }
 
+export function isShinyAttackDv(dvAtk: number): boolean {
+	return (dvAtk & 0x2) !== 0; // 2, 3, 6, 7, 10, 11, 14, 15
+}
+
 export function isShiny(m: Pick<Mon, 'dvAtk' | 'dvDef' | 'dvSpd' | 'dvSpc'>): boolean {
-	return m.dvDef === 10 && m.dvSpd === 10 && m.dvSpc === 10 && [2, 3, 6, 7, 10, 11, 14, 15].includes(m.dvAtk);
+	return m.dvDef === 10 && m.dvSpd === 10 && m.dvSpc === 10 && isShinyAttackDv(m.dvAtk);
+}
+
+/**
+ * Toggle Gen 2 shininess through the DV bytes (there is no separate shiny flag).
+ * Shiny: Def/Spd/Spc DV = 10 and Atk DV bit 1 set (2,3,6,7,10,11,14,15).
+ * Clearing shiny lowers Def DV from 10 to 9 so the DV pattern is no longer shiny.
+ */
+export function setShiny(m: Mon, shiny: boolean): void {
+	if (shiny) {
+		m.dvDef = 10; m.dvSpd = 10; m.dvSpc = 10;
+		if (!isShinyAttackDv(m.dvAtk)) m.dvAtk |= 0x2;
+	} else if (isShiny(m)) {
+		m.dvDef = 9;
+	}
+	recalcStats(m);
 }
 
 export function monGender(m: Pick<Mon, 'dvAtk' | 'dvSpd' | 'species'>): 'male' | 'female' | 'unknown' {

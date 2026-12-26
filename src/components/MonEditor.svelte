@@ -2,12 +2,12 @@
 	import { editor } from '../lib/store.svelte';
 	import { txt } from '../lib/i18n';
 	import {
-		recalcStats, hpDv, isShiny, monGender, ppMax, ppRemaining, setPP, applyDvPreset, applyStatExpPreset,
+		recalcStats, hpDv, isShiny, setShiny, monGender, ppMax, ppRemaining, setPP, applyDvPreset, applyStatExpPreset,
 		growthExp, validateMon, type Mon
 	} from '../lib/pokemon';
 	import { speciesList, speciesName, speciesLabel, movesList, moveName, itemsList, itemName, itemById, moveById } from '../lib/data';
 	import { defaultSpeciesNameField, encodeNameField, MON_NAME_LENGTH, NAME_LENGTH, type Lang } from '../lib/codec';
-	import { getMoveLegality, getLegalMoveOptions, moveLegalityWarnings, type MoveSource, type MoveCategory } from '../lib/moves';
+	import { getLegalMoveOptions, moveLegalityWarnings } from '../lib/moves';
 	import Picker from './Picker.svelte';
 	import type { PickerOption } from '../lib/ui-types';
 
@@ -24,18 +24,11 @@
 	const speciesOptions: PickerOption[] = speciesList.map((s) => ({ id: s.id, label: `${s.name_zh} / ${s.name_en}`, sub: `#${s.id}`, group: `${s.types_zh.join('/')} ${s.types.join('/')}` }));
 	const itemOptions: PickerOption[] = [{ id: 0, label: t('（无）', '(None)') }, ...itemsList.filter((i) => i.id <= 256 && i.name_en !== '?????').map((i) => ({ id: i.id, label: `${i.name_zh} / ${i.name_en}`, sub: `#${i.id} · ${i.pocket}`, group: i.pocket }))];
 	// Only moves reachable by this Pokémon's evolution family are offered; each option
-	// carries its category and Lv / TM-HM / tutor number in the sub-line.
+	// carries category (Physical/Special/Status) and source tags (Lv / TM / HM / tutor / egg).
 	let moveOptions = $derived<PickerOption[]>(getLegalMoveOptions(mon, gameLang, lang));
-	let moveInfos = $derived(mon.moves.map((id) => getMoveLegality(mon, id, gameLang, lang)));
 	let legalMoveCount = $derived(Math.max(0, moveOptions.length - 1));
 	let moveWarnings = $derived(moveLegalityWarnings(mon, gameLang, lang));
-	function sourceClass(cat: MoveCategory): string {
-		return cat === 'level' || cat === 'preevo-level' ? 'cat-level' : cat === 'evolution' ? 'cat-evo' : cat === 'tm' ? 'cat-tm' : cat === 'hm' ? 'cat-hm' : cat === 'tutor' ? 'cat-tutor' : 'cat-egg';
-	}
-	function sourceText(src: MoveSource): string {
-		if (src.requirementMet) return src.label;
-		return t(`${src.label}（需 Lv.${src.level}）`, `${src.label} (requires Lv.${src.level})`);
-	}
+	function toggleShiny() { editor.mutate(() => setShiny(mon, !isShiny(mon))); }
 
 	function changeSpecies(id: number) {
 		editor.mutate(() => {
@@ -68,11 +61,15 @@
 			if (!r.error) mon.otField = r.field;
 		});
 	}
-	function setDv(key: 'dvAtk' | 'dvDef' | 'dvSpd' | 'dvSpc', v: number) {
-		editor.mutate(() => { mon[key] = Math.max(0, Math.min(15, Math.floor(v || 0))); recalcStats(mon); });
+	function setDv(key: 'dvAtk' | 'dvDef' | 'dvSpd' | 'dvSpc', v: number, el?: HTMLInputElement) {
+		const next = Math.max(0, Math.min(15, Math.floor(v || 0)));
+		editor.mutate(() => { mon[key] = next; recalcStats(mon); });
+		if (el) el.value = String(next);
 	}
-	function setStatExp(i: number, v: number) {
-		editor.mutate(() => { mon.statExp[i] = Math.max(0, Math.min(65535, Math.floor(v || 0))); recalcStats(mon); });
+	function setStatExp(i: number, v: number, el?: HTMLInputElement) {
+		const next = Math.max(0, Math.min(65535, Math.floor(v || 0)));
+		editor.mutate(() => { mon.statExp[i] = next; recalcStats(mon); });
+		if (el) el.value = String(next);
 	}
 	function setLevel(v: number) {
 		editor.mutate(() => {
@@ -113,6 +110,7 @@
 			</div>
 		</div>
 		<div class="quick-actions">
+			<button type="button" class="btn small {shiny ? 'shiny-on' : ''}" onclick={toggleShiny} title={t('Gen2 闪光由 DVs 决定：防御/速度/特殊 DV = 10，攻击 DV 满足条件', 'Gen 2 shininess is set through DVs: Def/Spd/Spc = 10 and a qualifying Atk DV')}>{shiny ? t('取消闪光', 'Remove shiny') : t('设为闪光', 'Make shiny')}</button>
 			<button type="button" class="btn small" onclick={restoreNickname}>{t('恢复默认名', 'Default name')}</button>
 			{#if errors.length}<span class="badge error">{errors[0]}</span>{/if}
 		</div>
@@ -171,12 +169,11 @@
 		{#if moveWarnings.length}
 			<ul class="move-warnings">{#each moveWarnings as w}<li>{w}</li>{/each}</ul>
 		{/if}
-		<p class="hint">{t(`仅列出该宝可梦进化家族的合法招式来源（升级招式、进化招式、TM、HM、教学招式、蛋招式）；当前可选 ${legalMoveCount} 个。未达到等级的升级招式会标记“需 Lv.X”。`, `Only moves reachable by this Pokémon's evolution family are offered (level-up, evolution, TM, HM, tutor, egg); ${legalMoveCount} selectable. Level-up moves above the current level are flagged with the required Lv.`)}</p>
+		<p class="hint">{t(`仅列出该宝可梦进化家族的合法招式，并标注物理 / 特殊 / 变化与来源（升级招式 Lv.X、进化招式、TM/HM、教学 MT、蛋招式）；当前可选 ${legalMoveCount} 个。未达等级的升级招式以警告色标出。`, `Only moves reachable by this Pokémon's evolution family are offered, tagged with Physical / Special / Status and source (level-up Lv.X, evolution, TM/HM, tutor MT, egg); ${legalMoveCount} selectable. Level-up moves above the current level use a warning tone.`)}</p>
 		<div class="moves-grid">
 			{#each [0, 1, 2, 3] as i}
 				{@const rem = ppRemaining(mon, i)}
 				{@const max = ppMax(mon, i)}
-				{@const info = moveInfos[i]}
 				<div class="move-slot">
 					<div class="move-row">
 						<div class="move-pick"><Picker options={moveOptions} value={mon.moves[i]} title={t(`招式 ${i + 1}`, `Move ${i + 1}`)} onselect={(id) => onMoveChange(i, id)} /></div>
@@ -184,20 +181,6 @@
 						<label class="pp-field"><span>PP Up</span><input type="number" min="0" max="3" value={(mon.pp[i] >> 6) & 3} onchange={(e) => setPp(i, rem, +(e.currentTarget as HTMLInputElement).value)} /></label>
 						<span class="muted pp-max">/ {max}</span>
 					</div>
-					{#if info && info.moveId}
-						<div class="move-meta">
-							{#if !info.familyLegal}
-								<span class="badge error">{t(`不合法：${info.reason}`, `Illegal: ${info.reason}`)}</span>
-							{:else}
-								{#each info.sources as src, si (si)}
-									<span class="badge move-source {sourceClass(src.category)} {src.requirementMet ? '' : 'unmet'}" title={src.label}>{sourceText(src)}</span>
-								{/each}
-								{#if !info.legal}
-									<span class="badge error">{t(`未满足：${info.reason}`, `Not met: ${info.reason}`)}</span>
-								{/if}
-							{/if}
-						</div>
-					{/if}
 				</div>
 			{/each}
 		</div>
@@ -212,12 +195,12 @@
 			<span class="muted">{t('HP DV 由其余 DV 低位推导：', 'HP DV is derived from LSBs: ')}{hpDvValue}（0–15）</span>
 		</div>
 		<div class="form-grid four">
-			<label class="field"><span>{t('攻击 DV', 'Attack DV')}</span><input type="number" min="0" max="15" value={mon.dvAtk} onchange={(e) => setDv('dvAtk', +(e.currentTarget as HTMLInputElement).value)} /></label>
-			<label class="field"><span>{t('防御 DV', 'Defense DV')}</span><input type="number" min="0" max="15" value={mon.dvDef} onchange={(e) => setDv('dvDef', +(e.currentTarget as HTMLInputElement).value)} /></label>
-			<label class="field"><span>{t('速度 DV', 'Speed DV')}</span><input type="number" min="0" max="15" value={mon.dvSpd} onchange={(e) => setDv('dvSpd', +(e.currentTarget as HTMLInputElement).value)} /></label>
-			<label class="field"><span>{t('特殊 DV', 'Special DV')}</span><input type="number" min="0" max="15" value={mon.dvSpc} onchange={(e) => setDv('dvSpc', +(e.currentTarget as HTMLInputElement).value)} /></label>
+			<label class="field"><span>{t('攻击 DV', 'Attack DV')}</span><input type="number" min="0" max="15" value={mon.dvAtk} onchange={(e) => { const el = e.currentTarget as HTMLInputElement; setDv('dvAtk', +el.value, el); }} /></label>
+			<label class="field"><span>{t('防御 DV', 'Defense DV')}</span><input type="number" min="0" max="15" value={mon.dvDef} onchange={(e) => { const el = e.currentTarget as HTMLInputElement; setDv('dvDef', +el.value, el); }} /></label>
+			<label class="field"><span>{t('速度 DV', 'Speed DV')}</span><input type="number" min="0" max="15" value={mon.dvSpd} onchange={(e) => { const el = e.currentTarget as HTMLInputElement; setDv('dvSpd', +el.value, el); }} /></label>
+			<label class="field"><span>{t('特殊 DV', 'Special DV')}</span><input type="number" min="0" max="15" value={mon.dvSpc} onchange={(e) => { const el = e.currentTarget as HTMLInputElement; setDv('dvSpc', +el.value, el); }} /></label>
 		</div>
-		<p class="hint">{t('Gen2 的特殊 DV 同时影响特攻与特防；DP 由攻/防/速/特殊 DV 的低位决定。', 'Gen 2 Special DV affects both Sp. Atk and Sp. Def; HP DV is derived from LSBs.')}</p>
+		<p class="hint">{t('Gen2 的特殊 DV 同时影响特攻与特防；HP DV 由攻/防/速/特殊 DV 的低位决定。闪光也由 DV 决定：防御、速度、特殊 DV = 10，攻击 DV ∈ {2, 3, 6, 7, 10, 11, 14, 15}；可用上方“设为闪光 / 取消闪光”一键切换。', 'Gen 2 Special DV affects both Sp. Atk and Sp. Def; HP DV is derived from LSBs. Shininess is also DV-based: Def/Spd/Spc = 10 and Atk DV in {2,3,6,7,10,11,14,15}; use the shiny button above to toggle it.')}</p>
 	</section>
 
 	<section class="subcard">
@@ -230,10 +213,10 @@
 		</div>
 		<div class="form-grid five">
 			{#each ['HP', t('攻击', 'Atk'), t('防御', 'Def'), t('速度', 'Spd'), t('特殊', 'Spc')] as label, i}
-				<label class="field"><span>{label}</span><input type="number" min="0" max="65535" value={mon.statExp[i]} onchange={(e) => setStatExp(i, +(e.currentTarget as HTMLInputElement).value)} /></label>
+				<label class="field"><span>{label}</span><input type="number" min="0" max="65535" value={mon.statExp[i]} onchange={(e) => { const el = e.currentTarget as HTMLInputElement; setStatExp(i, +el.value, el); }} /></label>
 			{/each}
 		</div>
-		<p class="hint">{t('Gen2 满 Stat Exp 为 65535；界面使用 Gen2 字段名，不使用现代 252 EV 术语。', 'Gen 2 max Stat Exp is 65535; this editor uses native Gen 2 fields.')}</p>
+		<p class="hint">{t('Gen2 每项 Stat Exp 是 16 位无符号数，合法范围 0–65535（上限 0xFFFF，不能到 65536）；五项可以同时为 65535。界面使用 Gen2 字段名，不使用现代 252 EV 术语。', 'Each Gen 2 Stat Exp value is an unsigned 16-bit number in 0–65535 (0xFFFF, not 65536); all five can be 65535 at once. This editor uses native Gen 2 fields.')}</p>
 	</section>
 
 	<section class="subcard">

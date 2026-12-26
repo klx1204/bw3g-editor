@@ -54,39 +54,77 @@ for (const c of cases) {
     ok('6V maxes all four DVs (HP derived)', (await dvSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '15,15,15,15');
     await page.getByRole('button', { name: /5V \+ 0/ }).click(); await page.waitForTimeout(120);
     ok('5V+0Atk sets Atk DV 0, others 15', (await dvSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '0,15,15,15');
+    // Gen2 shiny toggle (DV-based, no separate flag)
+    const shinyBtn = page.locator('.quick-actions .btn').filter({ hasText: /设为闪光|取消闪光/ });
+    await shinyBtn.click(); await page.waitForTimeout(140);
+    ok('make shiny applies shiny DV pattern and shows Shiny badge',
+      (await page.locator('.badges-row .badge.shiny').count()) === 1 &&
+      (await dvSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '2,10,10,10' &&
+      (await shinyBtn.innerText()).includes('取消闪光'));
+    await shinyBtn.click(); await page.waitForTimeout(140);
+    ok('remove shiny clears the badge and the shiny DV pattern',
+      (await page.locator('.badges-row .badge.shiny').count()) === 0 &&
+      (await dvSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '2,9,10,10' &&
+      (await shinyBtn.innerText()).includes('设为闪光'));
     const seSection = page.locator('.subcard').filter({ hasText: 'Stat Exp' });
-    await page.getByRole('button', { name: /攻击 \+ 速度/ }).click(); await page.waitForTimeout(120);
+    await seSection.getByRole('button', { name: /攻击 \+ 速度/ }).click(); await page.waitForTimeout(120);
     ok('Gen2 Stat Exp physical preset', (await seSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '0,65535,0,65535,0');
-    await page.getByRole('button', { name: /特殊 \+ 速度/ }).click(); await page.waitForTimeout(120);
+    await seSection.getByRole('button', { name: /特殊 \+ 速度/ }).click(); await page.waitForTimeout(120);
     ok('Gen2 Stat Exp special preset', (await seSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '0,0,0,65535,65535');
-    // Move legality: family-only picker, category + Lv/TM/tutor/egg labels, warnings
+    await seSection.getByRole('button', { name: /全部满/ }).click(); await page.waitForTimeout(120);
+    ok('Gen2 Stat Exp all-max sets every stat to 65535', (await seSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '65535,65535,65535,65535,65535');
+    const seFirst = seSection.locator('input[type=number]').first();
+    await seFirst.fill('65536'); await seFirst.dispatchEvent('change'); await page.waitForTimeout(120);
+    ok('Stat Exp input clamps 65536 to 65535', (await seFirst.inputValue()) === '65535');
+    await seSection.getByRole('button', { name: /^清空$/ }).click(); await page.waitForTimeout(120);
+    ok('Gen2 Stat Exp clear zeroes all five stats', (await seSection.locator('input[type=number]').evaluateAll((els) => els.map((e) => e.value))).join(',') === '0,0,0,0,0');
+
+    // Move legality: family-only picker, inline category + source tags, no redundant "需 Lv.X"
     await page.locator('.move-pick .picker-btn').first().click(); await page.waitForTimeout(180);
     let modal = page.locator('.modal');
     const moveOpts = await modal.locator('.picker-option').allInnerTexts();
-    ok('move picker labels level-up Lv, TM, tutor and egg sources',
-      moveOpts.some((t) => t.includes('升级招式 Lv.7 · 需 Lv.7')) &&
+    ok('move picker tags Physical/Special/Status and source (Lv/TM/HM/tutor/egg) on one row',
+      moveOpts.some((t) => t.includes('升级招式 Lv.7') && t.includes('特殊')) &&
       moveOpts.some((t) => t.includes('TM35')) &&
-      moveOpts.some((t) => t.includes('教学招式 MT05')) &&
-      moveOpts.some((t) => t.includes('蛋招式（暖暖猪）')),
+      moveOpts.some((t) => t.includes('教学招式 MT05') && t.includes('物理')) &&
+      moveOpts.some((t) => t.includes('蛋招式（暖暖猪）') && t.includes('物理')) &&
+      moveOpts.some((t) => t.includes('变化')),
       `options=${moveOpts.length}`);
+    ok('move picker no longer repeats "需 Lv.X" next to "升级招式 Lv.X"', !moveOpts.some((t) => t.includes('需 Lv')));
     ok('move picker excludes moves outside the evolution family', !moveOpts.some((t) => t.includes('SURF') || t.includes('VINE_WHIP')));
     await modal.locator('input[type=search]').fill('EMBER'); await page.waitForTimeout(120);
     await modal.locator('.picker-option').first().click(); await page.waitForTimeout(150);
-    ok('unmet level-up move shows warning', (await page.locator('.move-warnings').innerText()).includes('Lv.7') && (await page.locator('.move-warnings .badge, .move-meta .unmet').count()) >= 1);
+    ok('no second source line under the move row', (await page.locator('.move-meta').count()) === 0);
+    const catSourceTags = await page.locator('.move-pick .picker-btn').first().locator('.picker-tag').allInnerTexts();
+    const lblBox = await page.locator('.move-pick .picker-btn').first().locator('.picker-label').boundingBox();
+    const tagBox = await page.locator('.move-pick .picker-btn').first().locator('.picker-tags').boundingBox();
+    ok('category/source tags sit inline to the right of the move name',
+      catSourceTags.join('|') === '特殊|升级招式 Lv.7' &&
+      !!lblBox && !!tagBox && Math.abs((lblBox.y + lblBox.height / 2) - (tagBox.y + tagBox.height / 2)) <= 8 && tagBox.x > lblBox.x + 40,
+      JSON.stringify({ catSourceTags, lblBox, tagBox }));
+    ok('unmet level-up move shows a warning with a warning-tone Lv tag',
+      (await page.locator('.move-warnings').innerText()).includes('等级不足') &&
+      (await page.locator('.move-warnings').innerText()).includes('Lv.7') &&
+      (await page.locator('.move-pick .picker-btn').first().locator('.picker-tag.tone-warn').innerText()) === '升级招式 Lv.7');
     const lv = page.locator('.form-grid.two .field.split input').nth(0);
     await lv.fill('7'); await lv.dispatchEvent('change'); await page.waitForTimeout(180);
-    ok('level-up move becomes legal at required level', (await page.locator('.move-warnings').count()) === 0 && (await page.locator('.move-source.unmet').count()) === 0);
+    ok('level-up move becomes legal at required level (tag turns normal, still Lv.7 only)',
+      (await page.locator('.move-warnings').count()) === 0 &&
+      (await page.locator('.picker-tag.tone-warn').count()) === 0 &&
+      (await page.locator('.move-pick .picker-btn').first().locator('.picker-tag.tone-level').innerText()) === '升级招式 Lv.7');
     await lv.fill('5'); await lv.dispatchEvent('change'); await page.waitForTimeout(150);
     // Change species to Snivy: old moves become illegal and are flagged, not silently accepted
     await page.locator('.form-grid.two .picker-btn').first().click(); await page.waitForTimeout(150);
     await page.locator('.modal input[type=search]').fill('SNIVY'); await page.waitForTimeout(120);
     await page.locator('.modal .picker-option').first().click(); await page.waitForTimeout(180);
-    ok('changing species flags old moves as illegal', (await page.locator('.move-warnings').innerText()).includes('不合法'));
+    ok('changing species flags old moves as illegal',
+      (await page.locator('.move-warnings').innerText()).includes('不合法') &&
+      (await page.locator('.move-pick .picker-btn').first().locator('.picker-tag.tone-error').innerText()) === '不合法');
     await page.locator('.move-pick .picker-btn').first().click(); await page.waitForTimeout(150);
     const snivyOpts = await page.locator('.modal .picker-option').allInnerTexts();
     ok('picker keeps current illegal moves visible for replacement', snivyOpts.some((t) => t.includes('火花 / EMBER') && t.includes('不合法')) && !snivyOpts.some((t) => t.includes('藤鞭 / VINE_WHIP') && t.includes('不合法')));
     await page.locator('.modal .modal-head button').click(); await page.waitForTimeout(100);
-    // Restore Tepig and clear the second move so later checks start clean
+    // Restore Tepig and clear the first move so later checks start clean
     await page.locator('.form-grid.two .picker-btn').first().click(); await page.waitForTimeout(150);
     await page.locator('.modal input[type=search]').fill('TEPIG'); await page.waitForTimeout(120);
     await page.locator('.modal .picker-option').first().click(); await page.waitForTimeout(180);
@@ -125,6 +163,11 @@ for (const c of cases) {
     const box = await page.locator('.modal').boundingBox();
     const view = page.viewportSize();
     ok(`${c.name}: move picker modal fits viewport`, !!box && box.x >= -1 && box.y >= -1 && box.x + box.width <= view.width + 1 && box.y + box.height <= view.height + 1, JSON.stringify({ box, view }));
+    const mlb = await page.locator('.picker-option.has-tags .opt-label').first().boundingBox();
+    const mtb = await page.locator('.picker-option.has-tags .opt-tags').first().boundingBox();
+    ok(`${c.name}: picker option tags sit beside the move name on the same row`, !!mlb && !!mtb && Math.abs((mlb.y + mlb.height / 2) - (mtb.y + mtb.height / 2)) <= 8, JSON.stringify({ mlb, mtb }));
+    const mdims = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
+    ok(`${c.name}: move picker open has no horizontal overflow`, mdims.sw <= mdims.iw + 1, JSON.stringify(mdims));
     await page.locator('.modal .modal-head button').click(); await page.waitForTimeout(100);
   }
   await ctx.close();

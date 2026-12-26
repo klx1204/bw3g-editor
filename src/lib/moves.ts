@@ -1,7 +1,7 @@
 import { speciesById, speciesName, moveById, moveName, tmhmMoveKeys, tmhmNames, tmhmIndexByKey, tmhmData, type SpeciesData } from './data';
 import type { Mon } from './pokemon';
 import type { Lang } from './codec';
-import type { PickerOption } from './ui-types';
+import type { PickerOption, PickerTag, PickerTagTone } from './ui-types';
 
 export type MoveCategory = 'level' | 'preevo-level' | 'evolution' | 'tm' | 'hm' | 'tutor' | 'egg';
 
@@ -28,6 +28,24 @@ function catName(cat: MoveCategory, uiLang: Lang): string {
 	const zh: Record<MoveCategory, string> = { level: '升级招式', 'preevo-level': '升级招式·前形态', evolution: '进化招式', tm: 'TM', hm: 'HM', tutor: '教学招式', egg: '蛋招式' };
 	const en: Record<MoveCategory, string> = { level: 'Level-up', 'preevo-level': 'Pre-evo level-up', evolution: 'Evolution move', tm: 'TM', hm: 'HM', tutor: 'Tutor move', egg: 'Egg move' };
 	return uiLang === 'zh' ? zh[cat] : en[cat];
+}
+
+export function moveCategoryTag(category: string, uiLang: Lang): PickerTag {
+	if (category === 'PHYSICAL') return { text: uiLang === 'zh' ? '物理' : 'Physical', tone: 'phys' };
+	if (category === 'SPECIAL') return { text: uiLang === 'zh' ? '特殊' : 'Special', tone: 'special' };
+	return { text: uiLang === 'zh' ? '变化' : 'Status', tone: 'status' };
+}
+
+function sourceTone(source: MoveSource): PickerTagTone {
+	if (!source.requirementMet) return 'warn';
+	switch (source.category) {
+		case 'level': case 'preevo-level': return 'level';
+		case 'evolution': return 'evo';
+		case 'tm': return 'tm';
+		case 'hm': return 'hm';
+		case 'tutor': return 'tutor';
+		case 'egg': return 'egg';
+	}
 }
 
 /** Evolution family ancestors + self (self first, then pre-evolutions recursively). */
@@ -119,10 +137,11 @@ export function getMonMoveLegality(mon: Mon, gameLang: Lang, uiLang: Lang): Move
 export function getLegalMoveOptions(mon: Mon, gameLang: Lang, uiLang: Lang): PickerOption[] {
 	// Collect all moves reachable by this evolution family. Only family-legal moves are
 	// offered (plus any currently equipped illegal move so it can be diagnosed/replaced).
-	const byId = new Map<number, { sub: string; group: string; order: number }>();
+	const byId = new Map<number, { sub: string; group: string; order: number; tags: PickerTag[] }>();
 	for (let id = 1; id <= 255; id++) {
 		const info = getMoveLegality(mon, id, gameLang, uiLang);
 		if (!info.familyLegal) continue;
+		const mv = moveById(id)!;
 		const met = info.sources.filter((s) => s.requirementMet);
 		const focus = met.length ? met : info.sources;
 		const levelSrc = focus
@@ -142,35 +161,38 @@ export function getLegalMoveOptions(mon: Mon, gameLang: Lang, uiLang: Lang): Pic
 			const hm = focus.find((s) => s.category === 'hm');
 			const tutor = focus.find((s) => s.category === 'tutor');
 			const egg = focus.find((s) => s.category === 'egg');
-			const key = moveById(id)!.key;
+			const key = mv.key;
 			if (tm) { group = catName('tm', uiLang); order = 300000 + tmIndex(key) * 1000 + id; }
 			else if (hm) { group = catName('hm', uiLang); order = 400000 + tmIndex(key) * 1000 + id; }
 			else if (tutor) { group = catName('tutor', uiLang); order = 500000 + tmIndex(key) * 1000 + id; }
 			else if (egg) { group = catName('egg', uiLang); order = 600000 + id; }
 			else { group = uiLang === 'zh' ? '其他' : 'Other'; order = 800000 + id; }
 		}
-		const allLabels = info.sources.map((s) => s.label).join(' / ');
-		const unmet = !info.legal;
-		const sub = unmet
-			? `${allLabels}${uiLang === 'zh' ? ` · 需 Lv.${info.levelRequired}` : ` · Lv.${info.levelRequired} required`}`
-			: allLabels;
-		byId.set(id, { sub, group, order });
+		// Category (Physical / Special / Status) plus each legal source, e.g.
+		// "升级招式 Lv.7", "TM35", "教学招式 MT05", "蛋招式（暖暖猪）".
+		// Unmet level-up sources are shown with a warning tone instead of repeating "需 Lv.X".
+		const tags: PickerTag[] = [moveCategoryTag(mv.category, uiLang)];
+		for (const source of info.sources) tags.push({ text: source.label, tone: sourceTone(source) });
+		const sub = `${moveCategoryTag(mv.category, uiLang).text} · ${info.sources.map((s) => s.label).join(' / ')}`;
+		byId.set(id, { sub, group, order, tags });
 	}
 	// Always keep current illegal moves visible/selectable for diagnosis.
 	for (const id of mon.moves) {
 		if (!id || byId.has(id)) continue;
 		const info = getMoveLegality(mon, id, gameLang, uiLang);
 		if (!info.familyLegal) {
+			const mv = moveById(id);
 			byId.set(id, {
 				sub: uiLang === 'zh' ? `不合法：${info.reason}` : `Illegal: ${info.reason}`,
-				group: uiLang === 'zh' ? '当前招式·不合法' : 'Current · illegal', order: 900000 + id
+				group: uiLang === 'zh' ? '当前招式·不合法' : 'Current · illegal', order: 900000 + id,
+				tags: [moveCategoryTag(mv?.category ?? '', uiLang), { text: uiLang === 'zh' ? '不合法' : 'Illegal', tone: 'error' }]
 			});
 		}
 	}
 	const sorted = [...byId.entries()].sort((a, b) => a[1].order - b[1].order);
 	const out: PickerOption[] = [{ id: 0, label: uiLang === 'zh' ? '（无）' : '(None)', sub: uiLang === 'zh' ? '清空此招式栏' : 'Clear this move slot', group: uiLang === 'zh' ? '空' : 'Empty' }];
 	for (const [id, o] of sorted) {
-		out.push({ id, label: `${moveName(id, 'zh')} / ${moveName(id, 'en')}`, sub: o.sub, group: o.group });
+		out.push({ id, label: `${moveName(id, 'zh')} / ${moveName(id, 'en')}`, sub: o.sub, group: o.group, tags: o.tags });
 	}
 	return out;
 }
@@ -193,7 +215,13 @@ export function moveLegalityWarnings(mon: Mon, gameLang: Lang, uiLang: Lang): st
 		if (!info.moveId) return;
 		if (!info.legal) {
 			const nm = moveName(info.moveId, gameLang);
-			out.push(uiLang === 'zh' ? `招式 ${i + 1}「${nm}」不合法：${info.reason}` : `Move ${i + 1} "${nm}" is illegal: ${info.reason}`);
+			if (info.familyLegal && info.levelRequired !== undefined) {
+				out.push(uiLang === 'zh'
+					? `招式 ${i + 1}「${nm}」等级不足：需要 Lv.${info.levelRequired}（当前 Lv.${mon.level}）`
+					: `Move ${i + 1} "${nm}" level too low: requires Lv.${info.levelRequired} (currently Lv.${mon.level})`);
+			} else {
+				out.push(uiLang === 'zh' ? `招式 ${i + 1}「${nm}」不合法：${info.reason}` : `Move ${i + 1} "${nm}" is illegal: ${info.reason}`);
+			}
 		}
 	});
 	out.push(...duplicateMoveWarnings(mon, gameLang, uiLang));

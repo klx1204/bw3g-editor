@@ -86,18 +86,30 @@ test('legal move picker only offers family-legal moves with category and Lv/TM l
 	assert.ok(ids.has(mid('TACKLE')) && ids.has(mid('EMBER')) && ids.has(mid('FLAMETHROWER')) && ids.has(mid('BODY_SLAM')));
 	assert.ok(!ids.has(mid('SURF')) && !ids.has(mid('VINE_WHIP')));
 	const ember = opts.find((o) => o.id === mid('EMBER'))!;
-	assert.match(ember.sub ?? '', /升级招式 Lv\.7/);
-	assert.match(ember.sub ?? '', /需 Lv\.7/);
+	// Category + source are structured tags; the unmet level is only shown once (Lv.7),
+	// never repeated as a redundant "需 Lv.7" label.
+	assert.ok(ember.tags?.some((t) => t.text === '特殊' && t.tone === 'special'));
+	assert.ok(ember.tags?.some((t) => t.text === '升级招式 Lv.7' && t.tone === 'warn'));
+	assert.ok(!JSON.stringify(opts).includes('需 Lv'));
 	const flamethrower = opts.find((o) => o.id === mid('FLAMETHROWER'))!;
-	assert.match(flamethrower.sub ?? '', /TM35/);
+	assert.ok(flamethrower.tags?.some((t) => t.text === '特殊'));
+	assert.ok(flamethrower.tags?.some((t) => t.text === 'TM35' && t.tone === 'tm'));
+	assert.ok(flamethrower.tags?.some((t) => t.text === '升级招式 Lv.33' && t.tone === 'warn'));
 	const bodySlam = opts.find((o) => o.id === mid('BODY_SLAM'))!;
-	assert.match(bodySlam.sub ?? '', /蛋招式/);
+	assert.ok(bodySlam.tags?.some((t) => t.text === '物理' && t.tone === 'phys'));
+	assert.ok(bodySlam.tags?.some((t) => /蛋招式/.test(t.text) && t.tone === 'egg'));
+	const tailWhip = opts.find((o) => o.id === mid('TAIL_WHIP'))!;
+	assert.ok(tailWhip.tags?.some((t) => t.text === '变化' && t.tone === 'status'));
+	const firePunch = opts.find((o) => o.id === mid('FIRE_PUNCH'))!;
+	assert.ok(firePunch.tags?.some((t) => t.text === '物理'));
+	assert.ok(firePunch.tags?.some((t) => t.text.includes('教学招式 MT05') && t.tone === 'tutor'));
+	const strength = opts.find((o) => o.id === mid('STRENGTH'))!;
+	assert.ok(strength.tags?.some((t) => t.text === 'HM04' && t.tone === 'hm'));
 	// First entries are level-up moves sorted by level, then TMs in TM-number order.
-	const labelAt = (id: number) => opts.find((o) => o.id === id)!.sub ?? '';
 	assert.match(opts[1].sub ?? '', /升级招式 Lv\.1/);
 	const tmIdx = (key: string) => opts.findIndex((o) => o.id === mid(key));
 	assert.ok(tmIdx('WILD_CHARGE') < tmIdx('FLAMETHROWER') && tmIdx('FLAMETHROWER') < tmIdx('FIRE_PUNCH'));
-	assert.match(labelAt(mid('FIRE_PUNCH')), /教学招式 MT05/);
+	assert.match(firePunch.sub ?? '', /教学招式 MT05/);
 });
 
 test('changing species changes the offered family move pool', () => {
@@ -116,14 +128,15 @@ test('current illegal and duplicate moves produce warnings while staying selecta
 	const surf = opts.find((o) => o.id === mid('SURF'))!;
 	assert.ok(surf, 'illegal current move stays visible for replacement');
 	assert.match(surf.sub ?? '', /不合法/);
+	assert.ok(surf.tags?.some((t) => t.text === '不合法' && t.tone === 'error'));
 	const warnings = moveLegalityWarnings(t, 'zh', 'zh');
 	assert.ok(warnings.some((w) => w.includes('重复')));
 	assert.ok(warnings.some((w) => w.includes('冲浪') && w.includes('不在')));
-	assert.ok(warnings.some((w) => w.includes('火花') && w.includes('Lv.7')));
+	assert.ok(warnings.some((w) => w.includes('火花') && w.includes('等级不足') && w.includes('Lv.7')));
 	assert.equal(duplicateMoveWarnings(t, 'zh', 'zh').length, 1);
 	const en = moveLegalityWarnings(t, 'en', 'en');
 	assert.ok(en.some((w) => w.includes('SURF') && w.includes('Not in this species')));
-	assert.ok(en.some((w) => w.includes('EMBER') && w.includes('Lv.7')));
+	assert.ok(en.some((w) => w.includes('EMBER') && w.includes('level too low') && w.includes('Lv.7')));
 });
 
 
